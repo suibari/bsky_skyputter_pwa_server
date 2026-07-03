@@ -123,16 +123,16 @@ async function handleEvent(event: JetstreamEvent): Promise<void> {
         type: 'repost',
       });
     }
-    // RepostNextPost: 機能ONのユーザーがリポストされたら、リポスト主の「次の投稿」を見張る
+    // RepostNextPost: リポスト主が別のリポストをした時点で以前の待機行をキャンセルする
+    await sql`
+      DELETE FROM skyputter.repost_next_post
+      WHERE reposter_did = ${senderDid} AND new_post_uri IS NULL
+    `;
+    // 機能ONのユーザーがリポストされた場合のみ、新しい待機行を作成する
     if (targetDid && repostEnabledDids.has(targetDid) && targetDid !== senderDid) {
       await sql`
         INSERT INTO skyputter.repost_next_post (target_did, reposter_did, new_post_uri, new_post_cid, created_at)
         VALUES (${targetDid}, ${senderDid}, NULL, NULL, now())
-        ON CONFLICT (target_did, reposter_did)
-        DO UPDATE SET
-          new_post_uri = NULL,
-          new_post_cid = NULL,
-          created_at = now()
       `;
     }
     return;
