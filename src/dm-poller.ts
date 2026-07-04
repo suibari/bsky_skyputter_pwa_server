@@ -69,7 +69,6 @@ async function listConvos(accessJwt: string): Promise<Convo[]> {
 async function pollUser(user: {
   did: string;
   refresh_jwt: string;
-  dm_unread: number;
 }): Promise<void> {
   const refreshed = await refreshToken(user.refresh_jwt);
   if (!refreshed) return;
@@ -83,6 +82,12 @@ async function pollUser(user: {
     WHERE did = ${user.did}
   `;
 
+  // DELETE前に前回のコンバーセーション別 sent_at を記録する
+  const prevRows = await sql<{ convo_id: string; sent_at: Date }[]>`
+    SELECT convo_id, sent_at FROM skyputter.dm_notification WHERE target_did = ${user.did}
+  `;
+  const prevState = new Map(prevRows.map((r) => [r.convo_id, r.sent_at.toISOString()]));
+
   const convos = await listConvos(accessJwt);
 
   // 自分宛の未読がある会話を抽出
@@ -93,8 +98,6 @@ async function pollUser(user: {
       c.lastMessage.sender?.did &&
       c.lastMessage.sender.did !== user.did
   );
-
-  const newTotal = unreadConvos.reduce((sum, c) => sum + c.unreadCount, 0);
 
   // 現在の未読DM会話でテーブルを置き換える（既読で消えた会話は一覧からも消す）
   await sql`DELETE FROM skyputter.dm_notification WHERE target_did = ${user.did}`;
@@ -107,38 +110,33 @@ async function pollUser(user: {
     `;
   }
 
-  if (newTotal <= user.dm_unread) {
-    // 未読が増えていなければプッシュ通知は送らない（既読後に減った場合も更新）
-    if (newTotal !== user.dm_unread) {
-      await sql`UPDATE skyputter.users SET dm_unread = ${newTotal} WHERE did = ${user.did}`;
+  // 会話ごとに sent_at を比較し、新着メッセージがあるかを判定する
+  let newestNewConvo: Convo | null = null;
+  let newestNewSentAt = '';
+  for (const c of unreadConvos) {
+    const sentAt = c.lastMessage?.sentAt ?? '';
+    const prevSentAt = prevState.get(c.id) ?? '';
+    if (sentAt > prevSentAt && sentAt > newestNewSentAt) {
+      newestNewSentAt = sentAt;
+      newestNewConvo = c;
     }
-    return;
   }
 
-  // 最も新しい未読会話を通知に使用
-  const newest = unreadConvos.sort((a, b) => {
-    const ta = a.lastMessage?.sentAt ?? '';
-    const tb = b.lastMessage?.sentAt ?? '';
-    return tb.localeCompare(ta);
-  })[0];
+  if (!newestNewConvo?.lastMessage?.sender?.did) return;
 
-  if (!newest?.lastMessage?.sender?.did) return;
-
-  const senderName = await getDisplayName(newest.lastMessage.sender.did);
-  const messageText = newest.lastMessage.text ?? '';
+  const senderName = await getDisplayName(newestNewConvo.lastMessage.sender.did);
+  const messageText = newestNewConvo.lastMessage.text ?? '';
 
   await sendPushToUser(user.did, {
     title: `${senderName}からDMが届きました`,
     body: messageText,
     type: 'dm',
   });
-
-  await sql`UPDATE skyputter.users SET dm_unread = ${newTotal} WHERE did = ${user.did}`;
 }
 
 async function pollAll(): Promise<void> {
-  const users = await sql<{ did: string; refresh_jwt: string; dm_unread: number }[]>`
-    SELECT did, refresh_jwt, dm_unread
+  const users = await sql<{ did: string; refresh_jwt: string }[]>`
+    SELECT did, refresh_jwt
     FROM skyputter.users
     WHERE refresh_jwt IS NOT NULL AND dm_notification_enabled = true
   `;
