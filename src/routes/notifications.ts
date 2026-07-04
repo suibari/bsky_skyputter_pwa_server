@@ -46,12 +46,21 @@ router.get('/repost-next-post', async (req: Request, res: Response) => {
 });
 
 // GET /api/notifications/dm
-// 現在未読の DM 会話をメタデータのみで返す（本文は含まない）。
+// 現在未読の DM 会話をメタデータのみで返す（本文は含まない）。DM通知が無効なら空を返す。
 router.get('/dm', async (req: Request, res: Response) => {
   const userDid = await requireUserDid(req, res);
   if (!userDid) return;
 
   try {
+    const settingRows = await sql`
+      SELECT dm_notification_enabled FROM skyputter.users WHERE did = ${userDid}
+    `;
+    const enabled = settingRows.length > 0 ? !!settingRows[0]!.dm_notification_enabled : false;
+    if (!enabled) {
+      res.json({ events: [] });
+      return;
+    }
+
     const rows = await sql`
       SELECT convo_id, sender_did, sent_at
       FROM skyputter.dm_notification
@@ -68,6 +77,47 @@ router.get('/dm', async (req: Request, res: Response) => {
   } catch (err) {
     console.error('[notifications] Failed to fetch dm events:', err);
     res.status(500).json({ error: 'Failed to fetch events' });
+  }
+});
+
+// GET /api/notifications/dm/settings
+// DM通知機能の現在のON/OFFを返す（設定ページ初期表示用）。
+router.get('/dm/settings', async (req: Request, res: Response) => {
+  const userDid = await requireUserDid(req, res);
+  if (!userDid) return;
+
+  try {
+    const rows = await sql`
+      SELECT dm_notification_enabled FROM skyputter.users WHERE did = ${userDid}
+    `;
+    const enabled = rows.length > 0 ? !!rows[0]!.dm_notification_enabled : false;
+    res.json({ enabled });
+  } catch (err) {
+    console.error('[notifications] Failed to get dm setting:', err);
+    res.status(500).json({ error: 'Failed to get setting' });
+  }
+});
+
+// POST /api/notifications/dm/settings
+// DM通知機能のON/OFFを切り替える。
+router.post('/dm/settings', async (req: Request, res: Response) => {
+  const userDid = await requireUserDid(req, res);
+  if (!userDid) return;
+
+  const { enabled } = req.body as { enabled?: boolean };
+  if (typeof enabled !== 'boolean') {
+    res.status(400).json({ error: 'enabled (boolean) is required' });
+    return;
+  }
+
+  try {
+    await sql`
+      UPDATE skyputter.users SET dm_notification_enabled = ${enabled} WHERE did = ${userDid}
+    `;
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[notifications] Failed to update dm setting:', err);
+    res.status(500).json({ error: 'Failed to update setting' });
   }
 });
 

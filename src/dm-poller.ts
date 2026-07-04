@@ -140,7 +140,7 @@ async function pollAll(): Promise<void> {
   const users = await sql<{ did: string; refresh_jwt: string; dm_unread: number }[]>`
     SELECT did, refresh_jwt, dm_unread
     FROM skyputter.users
-    WHERE refresh_jwt IS NOT NULL
+    WHERE refresh_jwt IS NOT NULL AND dm_notification_enabled = true
   `;
 
   await Promise.allSettled(users.map(pollUser));
