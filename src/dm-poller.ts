@@ -71,7 +71,10 @@ async function pollUser(user: {
   refresh_jwt: string;
 }): Promise<void> {
   const refreshed = await refreshToken(user.refresh_jwt);
-  if (!refreshed) return;
+  if (!refreshed) {
+    console.warn(`[dm-poller] refreshToken failed for ${user.did}`);
+    return;
+  }
 
   const { accessJwt } = refreshed;
 
@@ -89,6 +92,7 @@ async function pollUser(user: {
   const prevState = new Map(prevRows.map((r) => [r.convo_id, r.sent_at.toISOString()]));
 
   const convos = await listConvos(accessJwt);
+  console.log(`[dm-poller] ${user.did}: total convos=${convos.length}`);
 
   // 自分宛の未読がある会話を抽出
   const unreadConvos = convos.filter(
@@ -98,6 +102,7 @@ async function pollUser(user: {
       c.lastMessage.sender?.did &&
       c.lastMessage.sender.did !== user.did
   );
+  console.log(`[dm-poller] ${user.did}: unread convos=${unreadConvos.length}`);
 
   // 現在の未読DM会話でテーブルを置き換える（既読で消えた会話は一覧からも消す）
   await sql`DELETE FROM skyputter.dm_notification WHERE target_did = ${user.did}`;
@@ -116,17 +121,22 @@ async function pollUser(user: {
   for (const c of unreadConvos) {
     const sentAt = c.lastMessage?.sentAt ?? '';
     const prevSentAt = prevState.get(c.id) ?? '';
+    console.log(`[dm-poller] ${user.did}: convo=${c.id} sentAt=${sentAt} prevSentAt=${prevSentAt} isNew=${sentAt > prevSentAt}`);
     if (sentAt > prevSentAt && sentAt > newestNewSentAt) {
       newestNewSentAt = sentAt;
       newestNewConvo = c;
     }
   }
 
-  if (!newestNewConvo?.lastMessage?.sender?.did) return;
+  if (!newestNewConvo?.lastMessage?.sender?.did) {
+    console.log(`[dm-poller] ${user.did}: no new messages, skip push`);
+    return;
+  }
 
   const senderName = await getDisplayName(newestNewConvo.lastMessage.sender.did);
   const messageText = newestNewConvo.lastMessage.text ?? '';
 
+  console.log(`[dm-poller] ${user.did}: sending push from ${senderName}`);
   await sendPushToUser(user.did, {
     title: `${senderName}からDMが届きました`,
     body: messageText,
@@ -140,6 +150,7 @@ async function pollAll(): Promise<void> {
     FROM skyputter.users
     WHERE refresh_jwt IS NOT NULL AND dm_notification_enabled = true
   `;
+  console.log(`[dm-poller] polling ${users.length} user(s)`);
 
   await Promise.allSettled(users.map(pollUser));
 }
