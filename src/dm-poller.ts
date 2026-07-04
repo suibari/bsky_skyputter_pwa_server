@@ -24,7 +24,7 @@ async function getDisplayName(did: string): Promise<string> {
   }
 }
 
-type RefreshResult = { accessJwt: string } | null;
+type RefreshResult = { accessJwt: string; refreshJwt: string } | null;
 
 async function refreshToken(refreshJwt: string): Promise<RefreshResult> {
   try {
@@ -33,8 +33,10 @@ async function refreshToken(refreshJwt: string): Promise<RefreshResult> {
       headers: { Authorization: `Bearer ${refreshJwt}` },
     });
     if (!res.ok) return null;
-    const data = (await res.json()) as { accessJwt?: string };
-    return data.accessJwt ? { accessJwt: data.accessJwt } : null;
+    const data = (await res.json()) as { accessJwt?: string; refreshJwt?: string };
+    return data.accessJwt && data.refreshJwt
+      ? { accessJwt: data.accessJwt, refreshJwt: data.refreshJwt }
+      : null;
   } catch {
     return null;
   }
@@ -76,12 +78,12 @@ async function pollUser(user: {
     return;
   }
 
-  const { accessJwt } = refreshed;
+  const { accessJwt, refreshJwt: newRefreshJwt } = refreshed;
 
-  // refreshしたaccessJwtをDBに更新
+  // refreshしたaccessJwtとローテーション後のrefreshJwtをDBに更新
   await sql`
     UPDATE skyputter.users
-    SET access_jwt = ${accessJwt}
+    SET access_jwt = ${accessJwt}, refresh_jwt = ${newRefreshJwt}
     WHERE did = ${user.did}
   `;
 
