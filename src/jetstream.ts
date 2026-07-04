@@ -126,7 +126,7 @@ async function handleEvent(event: JetstreamEvent): Promise<void> {
     // RepostNextPost: リポスト主が別のリポストをした時点で以前の待機行をキャンセルする
     await sql`
       DELETE FROM skyputter.repost_next_post
-      WHERE reposter_did = ${senderDid} AND new_post_uri IS NULL
+      WHERE reposter_did = ${senderDid}
     `;
     // 機能ONのユーザーがリポストされた場合のみ、新しい待機行を作成する
     if (targetDid && repostEnabledDids.has(targetDid) && targetDid !== senderDid) {
