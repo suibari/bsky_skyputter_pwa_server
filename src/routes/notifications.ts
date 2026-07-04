@@ -45,6 +45,32 @@ router.get('/repost-next-post', async (req: Request, res: Response) => {
   }
 });
 
+// GET /api/notifications/dm
+// 現在未読の DM 会話をメタデータのみで返す（本文は含まない）。
+router.get('/dm', async (req: Request, res: Response) => {
+  const userDid = await requireUserDid(req, res);
+  if (!userDid) return;
+
+  try {
+    const rows = await sql`
+      SELECT convo_id, sender_did, sent_at
+      FROM skyputter.dm_notification
+      WHERE target_did = ${userDid}
+      ORDER BY sent_at DESC
+      LIMIT 50
+    `;
+    const events = rows.map((r) => ({
+      convoId: r.convo_id as string,
+      senderDid: r.sender_did as string,
+      sentAt: (r.sent_at as Date).toISOString(),
+    }));
+    res.json({ events });
+  } catch (err) {
+    console.error('[notifications] Failed to fetch dm events:', err);
+    res.status(500).json({ error: 'Failed to fetch events' });
+  }
+});
+
 // GET /api/notifications/repost-next-post/settings
 // RepostNextPost 機能の現在のON/OFFを返す（設定ページ初期表示用）。
 router.get('/repost-next-post/settings', async (req: Request, res: Response) => {

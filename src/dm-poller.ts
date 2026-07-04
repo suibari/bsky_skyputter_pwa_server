@@ -96,8 +96,19 @@ async function pollUser(user: {
 
   const newTotal = unreadConvos.reduce((sum, c) => sum + c.unreadCount, 0);
 
+  // 現在の未読DM会話でテーブルを置き換える（既読で消えた会話は一覧からも消す）
+  await sql`DELETE FROM skyputter.dm_notification WHERE target_did = ${user.did}`;
+  for (const c of unreadConvos) {
+    const sender = c.lastMessage?.sender?.did;
+    if (!sender) continue;
+    await sql`
+      INSERT INTO skyputter.dm_notification (target_did, convo_id, sender_did, sent_at)
+      VALUES (${user.did}, ${c.id}, ${sender}, ${c.lastMessage?.sentAt ?? new Date().toISOString()})
+    `;
+  }
+
   if (newTotal <= user.dm_unread) {
-    // 未読が増えていなければ何もしない（既読後に減った場合も更新）
+    // 未読が増えていなければプッシュ通知は送らない（既読後に減った場合も更新）
     if (newTotal !== user.dm_unread) {
       await sql`UPDATE skyputter.users SET dm_unread = ${newTotal} WHERE did = ${user.did}`;
     }
