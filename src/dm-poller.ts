@@ -24,6 +24,15 @@ async function getDisplayName(did: string): Promise<string> {
   }
 }
 
+function getJwtExp(jwt: string): number {
+  try {
+    const payload = JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString()) as { exp?: number };
+    return payload.exp ?? 0;
+  } catch {
+    return 0;
+  }
+}
+
 type RefreshResult = { accessJwt: string; refreshJwt: string } | null;
 
 async function refreshToken(refreshJwt: string): Promise<RefreshResult> {
@@ -70,22 +79,28 @@ async function listConvos(accessJwt: string): Promise<Convo[]> {
 
 async function pollUser(user: {
   did: string;
+  access_jwt: string | null;
   refresh_jwt: string;
 }): Promise<void> {
-  const refreshed = await refreshToken(user.refresh_jwt);
-  if (!refreshed) {
-    console.warn(`[dm-poller] refreshToken failed for ${user.did}`);
-    return;
+  const REFRESH_MARGIN_SEC = 5 * 60; // 残り5分以内になったら更新
+  const nowSec = Math.floor(Date.now() / 1000);
+  const exp = user.access_jwt ? getJwtExp(user.access_jwt) : 0;
+  let accessJwt = user.access_jwt ?? '';
+
+  if (exp - nowSec <= REFRESH_MARGIN_SEC) {
+    const refreshed = await refreshToken(user.refresh_jwt);
+    if (!refreshed) {
+      console.warn(`[dm-poller] refreshToken failed for ${user.did}`);
+      return;
+    }
+    accessJwt = refreshed.accessJwt;
+    // refreshしたaccessJwtとローテーション後のrefreshJwtをDBに更新
+    await sql`
+      UPDATE skyputter.users
+      SET access_jwt = ${accessJwt}, refresh_jwt = ${refreshed.refreshJwt}
+      WHERE did = ${user.did}
+    `;
   }
-
-  const { accessJwt, refreshJwt: newRefreshJwt } = refreshed;
-
-  // refreshしたaccessJwtとローテーション後のrefreshJwtをDBに更新
-  await sql`
-    UPDATE skyputter.users
-    SET access_jwt = ${accessJwt}, refresh_jwt = ${newRefreshJwt}
-    WHERE did = ${user.did}
-  `;
 
   // DELETE前に前回のコンバーセーション別 sent_at を記録する
   const prevRows = await sql<{ convo_id: string; sent_at: Date }[]>`
@@ -147,8 +162,8 @@ async function pollUser(user: {
 }
 
 async function pollAll(): Promise<void> {
-  const users = await sql<{ did: string; refresh_jwt: string }[]>`
-    SELECT did, refresh_jwt
+  const users = await sql<{ did: string; access_jwt: string | null; refresh_jwt: string }[]>`
+    SELECT did, access_jwt, refresh_jwt
     FROM skyputter.users
     WHERE refresh_jwt IS NOT NULL AND dm_notification_enabled = true
   `;

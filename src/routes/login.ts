@@ -14,16 +14,26 @@ router.post('/app-password', async (req: Request, res: Response) => {
   }
 
   try {
-    const loginRes = await fetch('https://bsky.social/xrpc/com.atproto.server.createSession', {
+    // サーバー用セッション（DMポーラーが管理）
+    const serverLoginRes = await fetch('https://bsky.social/xrpc/com.atproto.server.createSession', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ identifier, password }),
     });
-    if (!loginRes.ok) throw new Error(`Login request failed: ${loginRes.status}`);
-    const result = await loginRes.json() as { did: string; handle: string; accessJwt: string; refreshJwt?: string };
+    if (!serverLoginRes.ok) throw new Error(`Login request failed: ${serverLoginRes.status}`);
+    const serverResult = await serverLoginRes.json() as { did: string; handle: string; accessJwt: string; refreshJwt?: string };
+    await upsertUser(serverResult.did, serverResult.handle, serverResult.accessJwt, serverResult.refreshJwt);
 
-    const { did, handle, accessJwt, refreshJwt } = result;
-    await upsertUser(did, handle, accessJwt, refreshJwt);
+    // クライアント用セッション（独立したトークンチェーン）
+    // サーバーとクライアントが同じトークンを共有するとDMポーラーによるローテーションで
+    // クライアントのリフレッシュトークンが無効化されるため、別セッションを発行する。
+    const clientLoginRes = await fetch('https://bsky.social/xrpc/com.atproto.server.createSession', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ identifier, password }),
+    });
+    if (!clientLoginRes.ok) throw new Error(`Client login request failed: ${clientLoginRes.status}`);
+    const { did, handle, accessJwt, refreshJwt } = await clientLoginRes.json() as { did: string; handle: string; accessJwt: string; refreshJwt?: string };
 
     res.json({ did, handle, accessJwt, refreshJwt });
   } catch (err) {
