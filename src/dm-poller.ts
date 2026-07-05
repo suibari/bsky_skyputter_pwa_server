@@ -26,7 +26,9 @@ async function getDisplayName(did: string): Promise<string> {
 
 function getJwtExp(jwt: string): number {
   try {
-    const payload = JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString()) as { exp?: number };
+    const part = jwt.split('.')[1];
+    if (!part) return 0;
+    const payload = JSON.parse(Buffer.from(part, 'base64url').toString()) as { exp?: number };
     return payload.exp ?? 0;
   } catch {
     return 0;
