@@ -98,13 +98,19 @@ router.put('/:id', async (req: Request, res: Response) => {
   }
 
   try {
-    await sql`
-      INSERT INTO skyputter.drafts (id, user_did, text, created_at, updated_at)
+    const rows = await sql`
+      INSERT INTO skyputter.drafts AS draft (id, user_did, text, created_at, updated_at)
       VALUES (${id}, ${userDid}, ${text}, ${createdAt}, NOW())
       ON CONFLICT (id) DO UPDATE
         SET text = EXCLUDED.text,
             updated_at = NOW()
+        WHERE draft.user_did = EXCLUDED.user_did
+      RETURNING id
     `;
+    if (rows.length === 0) {
+      res.status(404).json({ error: 'Draft not found' });
+      return;
+    }
     res.json({ ok: true });
   } catch (err) {
     console.error('[drafts] Failed to save draft:', err);
